@@ -1,0 +1,538 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Redis Key 清理平台</title>
+<style>
+  :root {
+    --bg: #f0f2f5; --card: #fff; --primary: #1677ff; --primary-hover: #4096ff;
+    --success: #52c41a; --warning: #faad14; --error: #ff4d4f; --text: #1f1f1f;
+    --text2: #666; --border: #d9d9d9; --radius: 8px;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif; background: var(--bg); color: var(--text); min-height: 100vh; }
+
+  .header { background: linear-gradient(135deg, #1677ff 0%, #0958d9 100%); color: #fff; padding: 20px 32px; box-shadow: 0 2px 8px rgba(0,0,0,.15); }
+  .header h1 { font-size: 22px; font-weight: 600; }
+  .header p { font-size: 13px; opacity: .85; margin-top: 4px; }
+
+  .container { max-width: 1200px; margin: 0 auto; padding: 24px; }
+
+  .section { background: var(--card); border-radius: var(--radius); box-shadow: 0 1px 4px rgba(0,0,0,.08); margin-bottom: 24px; overflow: hidden; }
+  .section-title { font-size: 16px; font-weight: 600; padding: 16px 24px; border-bottom: 1px solid #f0f0f0; display: flex; align-items: center; gap: 8px; }
+  .section-title::before { content: ''; width: 3px; height: 16px; background: var(--primary); border-radius: 2px; }
+  .section-body { padding: 24px; }
+
+  .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .form-group { display: flex; flex-direction: column; gap: 6px; }
+  .form-group.full { grid-column: 1 / -1; }
+  .form-group label { font-size: 13px; font-weight: 500; color: var(--text2); }
+  .form-group input, .form-group select, .form-group textarea {
+    padding: 8px 12px; border: 1px solid var(--border); border-radius: 6px; font-size: 14px;
+    transition: border-color .2s, box-shadow .2s; outline: none;
+  }
+  .form-group input:focus, .form-group select:focus, .form-group textarea:focus {
+    border-color: var(--primary); box-shadow: 0 0 0 2px rgba(22,119,255,.1);
+  }
+  .form-group textarea { resize: vertical; min-height: 60px; font-family: monospace; }
+
+  .form-actions { display: flex; gap: 12px; margin-top: 8px; grid-column: 1 / -1; }
+  .btn { padding: 8px 20px; border: none; border-radius: 6px; font-size: 14px; font-weight: 500; cursor: pointer; transition: all .2s; display: inline-flex; align-items: center; gap: 6px; }
+  .btn-primary { background: var(--primary); color: #fff; }
+  .btn-primary:hover { background: var(--primary-hover); }
+  .btn-danger { background: var(--error); color: #fff; }
+  .btn-danger:hover { background: #ff7875; }
+  .btn-ghost { background: transparent; border: 1px solid var(--border); color: var(--text); }
+  .btn-ghost:hover { border-color: var(--primary); color: var(--primary); }
+  .btn:disabled { opacity: .5; cursor: not-allowed; }
+
+  .checkbox-row { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+  .checkbox-row input[type=checkbox] { width: 16px; height: 16px; accent-color: var(--primary); }
+  .checkbox-row label { font-size: 14px; color: var(--text); cursor: pointer; }
+
+  .task-list { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th { background: #fafafa; font-weight: 600; text-align: left; padding: 12px 16px; border-bottom: 1px solid #f0f0f0; white-space: nowrap; }
+  td { padding: 12px 16px; border-bottom: 1px solid #f5f5f5; vertical-align: middle; }
+  tr:hover td { background: #fafafa; }
+
+  .badge { padding: 2px 10px; border-radius: 10px; font-size: 12px; font-weight: 500; display: inline-block; }
+  .badge-running { background: #e6f4ff; color: #1677ff; }
+  .badge-completed { background: #f6ffed; color: #52c41a; }
+  .badge-failed { background: #fff2f0; color: #ff4d4f; }
+  .badge-cancelled { background: #fffbe6; color: #faad14; }
+  .badge-paused { background: #fff7e6; color: #fa8c16; }
+
+  .btn-warn { background: #fa8c16; color: #fff; }
+  .btn-warn:hover { background: #ffa940; }
+  .btn-success { background: #52c41a; color: #fff; }
+  .btn-success:hover { background: #73d13d; }
+
+  .progress-bar { width: 100%; height: 6px; background: #f0f0f0; border-radius: 3px; overflow: hidden; }
+  .progress-bar-fill { height: 100%; background: var(--primary); border-radius: 3px; transition: width .3s; }
+
+  .log-panel { background: #1e1e1e; color: #d4d4d4; border-radius: 6px; padding: 16px; font-family: "SF Mono", Monaco, "Cascadia Code", monospace; font-size: 12px; line-height: 1.8; max-height: 400px; overflow-y: auto; }
+  .log-line { display: flex; gap: 12px; }
+  .log-time { color: #6a9955; white-space: nowrap; flex-shrink: 0; }
+  .log-level { font-weight: 600; white-space: nowrap; flex-shrink: 0; min-width: 44px; }
+  .log-level-INFO { color: #4ec9b0; }
+  .log-level-WARN { color: #dcdcaa; }
+  .log-level-ERROR { color: #f44747; }
+  .log-msg { color: #d4d4d4; word-break: break-all; }
+
+  .pagination { display: flex; align-items: center; justify-content: space-between; padding: 16px 24px; border-top: 1px solid #f0f0f0; flex-wrap: wrap; gap: 12px; }
+  .pagination-info { font-size: 13px; color: var(--text2); }
+  .pagination-controls { display: flex; align-items: center; gap: 8px; }
+  .pagination-controls button { padding: 4px 12px; border: 1px solid var(--border); border-radius: 4px; background: #fff; font-size: 13px; cursor: pointer; transition: all .2s; }
+  .pagination-controls button:hover:not(:disabled) { border-color: var(--primary); color: var(--primary); }
+  .pagination-controls button:disabled { opacity: .4; cursor: not-allowed; }
+  .pagination-controls button.active { background: var(--primary); color: #fff; border-color: var(--primary); }
+  .pagination-controls select { padding: 4px 8px; border: 1px solid var(--border); border-radius: 4px; font-size: 13px; outline: none; }
+  .pagination-controls select:focus { border-color: var(--primary); }
+  .pagination-controls span { font-size: 13px; color: var(--text2); }
+
+  .empty { text-align: center; padding: 40px; color: var(--text2); }
+  .stats { display: flex; gap: 24px; flex-wrap: wrap; }
+  .stat-item { display: flex; flex-direction: column; gap: 2px; }
+  .stat-value { font-size: 20px; font-weight: 700; color: var(--primary); }
+  .stat-label { font-size: 12px; color: var(--text2); }
+
+  .modal-overlay { position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,.45); z-index: 1000; display: flex; align-items: center; justify-content: center; }
+  .modal { background: var(--card); border-radius: var(--radius); width: 720px; max-width: 90vw; max-height: 80vh; overflow: hidden; display: flex; flex-direction: column; }
+  .modal-header { padding: 16px 24px; border-bottom: 1px solid #f0f0f0; display: flex; justify-content: space-between; align-items: center; }
+  .modal-header h3 { font-size: 16px; }
+  .modal-close { background: none; border: none; font-size: 20px; cursor: pointer; color: var(--text2); padding: 4px; }
+  .modal-close:hover { color: var(--text); }
+  .modal-body { padding: 24px; overflow-y: auto; flex: 1; }
+
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .spinner { width: 14px; height: 14px; border: 2px solid rgba(255,255,255,.3); border-top-color: #fff; border-radius: 50%; animation: spin .6s linear infinite; display: inline-block; }
+</style>
+</head>
+<body>
+
+<div class="header">
+  <h1>Redis Key 清理平台</h1>
+  <p>支持主备/分片集群架构，使用 UNLINK 异步安全删除指定前缀 Key</p>
+</div>
+
+<div class="container">
+  <!-- 创建任务 -->
+  <div class="section">
+    <div class="section-title">创建清理任务</div>
+    <div class="section-body">
+      <div class="form-grid" id="createForm">
+        <div class="form-group">
+          <label>集群 ID *</label>
+          <input type="text" id="clusterId" placeholder="如: kdb_redis_001" />
+        </div>
+        <div class="form-group">
+          <label>集群模式 *</label>
+          <select id="mode">
+            <option value="standalone">主备/单机 (standalone)</option>
+            <option value="cluster">分片集群 (cluster)</option>
+          </select>
+        </div>
+        <div class="form-group full">
+          <label>Redis 地址 * <span style="font-weight:normal;color:#999">(多个地址用逗号分隔，如 172.16.49.173:7010,172.16.48.231:7012)</span></label>
+          <textarea id="addresses" rows="2" placeholder="172.16.49.173:7010"></textarea>
+        </div>
+        <div class="form-group">
+          <label>密码</label>
+          <input type="password" id="password" placeholder="Redis 密码（选填）" />
+        </div>
+        <div class="form-group">
+          <label>匹配模式 (Pattern) *</label>
+          <input type="text" id="pattern" placeholder="如: aaa* 或 prefix:*" />
+        </div>
+        <div class="form-group">
+          <label>DB 编号 <span style="font-weight:normal;color:#999">(仅 standalone 生效)</span></label>
+          <input type="number" id="db" value="0" min="0" />
+        </div>
+        <div class="form-group">
+          <label>每批扫描数量 (10-10000)</label>
+          <input type="number" id="batchSize" value="100" min="10" max="10000" />
+        </div>
+        <div class="form-group">
+          <label>扫描间隔 ms (10-5000)</label>
+          <input type="number" id="scanInterval" value="100" min="10" max="5000" />
+        </div>
+        <div class="form-group">
+          <div class="checkbox-row" style="margin-top:22px">
+            <input type="checkbox" id="dryRun" />
+            <label for="dryRun">DryRun 预演模式（不实际删除，仅统计匹配数量）</label>
+          </div>
+        </div>
+        <div class="form-actions">
+          <button class="btn btn-primary" id="submitBtn" onclick="submitTask()">提交任务</button>
+          <button class="btn btn-ghost" onclick="resetForm()">重置</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 任务列表 -->
+  <div class="section">
+    <div class="section-title">
+      任务列表
+      <button class="btn btn-ghost" onclick="loadTasks()" style="margin-left:auto;padding:4px 12px;font-size:12px">刷新</button>
+    </div>
+    <div class="section-body task-list">
+      <table>
+        <thead>
+          <tr>
+            <th>集群 ID</th>
+            <th>模式</th>
+            <th>匹配模式</th>
+            <th>状态</th>
+            <th>扫描 / 删除</th>
+            <th>当前节点</th>
+            <th>创建时间</th>
+            <th>操作</th>
+          </tr>
+        </thead>
+        <tbody id="taskTableBody">
+          <tr><td colspan="8" class="empty">暂无任务</td></tr>
+        </tbody>
+      </table>
+      <div class="pagination" id="paginationBar" style="display:none">
+        <div class="pagination-info" id="paginationInfo"></div>
+        <div class="pagination-controls">
+          <span>每页</span>
+          <select id="pageSizeSelect" onchange="changePageSize()">
+            <option value="10">10</option>
+            <option value="50">50</option>
+            <option value="100">100</option>
+          </select>
+          <span>条</span>
+          <button onclick="goToPage(1)" id="btnFirst">首页</button>
+          <button onclick="goToPage(currentPage-1)" id="btnPrev">上一页</button>
+          <span id="pageNumbers"></span>
+          <button onclick="goToPage(currentPage+1)" id="btnNext">下一页</button>
+          <button onclick="goToPage(totalPages)" id="btnLast">末页</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 日志弹窗 -->
+<div class="modal-overlay" id="logModal" style="display:none" onclick="if(event.target===this)closeLogModal()">
+  <div class="modal">
+    <div class="modal-header">
+      <h3 id="logModalTitle">任务日志</h3>
+      <button class="modal-close" onclick="closeLogModal()">&times;</button>
+    </div>
+    <div class="modal-body">
+      <div class="stats" id="logStats" style="margin-bottom:16px"></div>
+      <div class="log-panel" id="logContent">
+        <div class="empty" style="color:#999">加载中...</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const API = '/api/v1/redis';
+let autoRefreshTimer = null;
+let logPollTimer = null;
+let currentPage = 1;
+let currentPageSize = 10;
+let totalPages = 1;
+
+async function api(path, opts = {}) {
+  const res = await fetch(API + path, {
+    headers: { 'Content-Type': 'application/json' },
+    ...opts
+  });
+  return res.json();
+}
+
+async function submitTask() {
+  const btn = document.getElementById('submitBtn');
+  const clusterId = document.getElementById('clusterId').value.trim();
+  const mode = document.getElementById('mode').value;
+  const addrs = document.getElementById('addresses').value.trim();
+  const password = document.getElementById('password').value;
+  const pattern = document.getElementById('pattern').value.trim();
+  const db = parseInt(document.getElementById('db').value) || 0;
+  const batchSize = parseInt(document.getElementById('batchSize').value) || 100;
+  const scanInterval = parseInt(document.getElementById('scanInterval').value) || 100;
+  const dryRun = document.getElementById('dryRun').checked;
+
+  if (!clusterId) return alert('请输入集群 ID');
+  if (!addrs) return alert('请输入 Redis 地址');
+  if (!pattern) return alert('请输入匹配模式');
+  if (pattern.replace(/[*?]/g, '').trim() === '') {
+    return alert('匹配模式不安全：不允许使用纯通配符（如 *），请指定前缀或关键词，例如 aaa* 或 *aaa*');
+  }
+
+  const addresses = addrs.split(/[,\n]+/).map(s => s.trim()).filter(Boolean);
+  if (mode === 'standalone' && addresses.length !== 1) {
+    return alert('standalone 模式仅支持一个地址');
+  }
+
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spinner"></span> 提交中...';
+
+  try {
+    const data = await api('/unlink-keys', {
+      method: 'POST',
+      body: JSON.stringify({
+        cluster_id: clusterId, mode, addresses, password, pattern,
+        db, batch_size: batchSize, scan_interval_ms: scanInterval, dry_run: dryRun
+      })
+    });
+
+    if (data.code === 202) {
+      alert('任务提交成功！');
+      loadTasks();
+      startAutoRefresh();
+    } else {
+      alert('提交失败: ' + data.message);
+    }
+  } catch (e) {
+    alert('请求异常: ' + e.message);
+  } finally {
+    btn.disabled = false;
+    btn.innerHTML = '提交任务';
+  }
+}
+
+function resetForm() {
+  ['clusterId','addresses','password','pattern'].forEach(id => document.getElementById(id).value = '');
+  document.getElementById('db').value = '0';
+  document.getElementById('batchSize').value = '100';
+  document.getElementById('scanInterval').value = '100';
+  document.getElementById('dryRun').checked = false;
+  document.getElementById('mode').value = 'standalone';
+}
+
+async function loadTasks() {
+  try {
+    const data = await api(`/tasks?page=${currentPage}&page_size=${currentPageSize}`);
+    const paged = data.data || {};
+    const tasks = paged.tasks || [];
+    const total = paged.total || 0;
+    totalPages = Math.max(1, Math.ceil(total / currentPageSize));
+
+    if (currentPage > totalPages) {
+      currentPage = totalPages;
+    }
+
+    const tbody = document.getElementById('taskTableBody');
+    const paginationBar = document.getElementById('paginationBar');
+
+    if (total === 0) {
+      tbody.innerHTML = '<tr><td colspan="8" class="empty">暂无任务</td></tr>';
+      paginationBar.style.display = 'none';
+      stopAutoRefresh();
+      return;
+    }
+
+    const hasRunning = tasks.some(t => t.status === 'running' || t.status === 'paused');
+
+    tbody.innerHTML = tasks.map(t => `
+      <tr>
+        <td><strong>${esc(t.cluster_id)}</strong></td>
+        <td>${t.mode === 'cluster' ? '分片集群' : '主备/单机'}${t.dry_run ? ' <span style="color:#faad14;font-size:11px">[DryRun]</span>' : ''}</td>
+        <td><code style="background:#f5f5f5;padding:2px 6px;border-radius:3px;font-size:12px">${esc(t.pattern)}</code></td>
+        <td><span class="badge badge-${t.status}">${statusText(t.status)}</span></td>
+        <td>${t.progress.scanned_keys.toLocaleString()} / ${t.progress.deleted_keys.toLocaleString()}</td>
+        <td style="font-size:12px;color:#999">${esc(t.progress.current_node || '-')}</td>
+        <td style="font-size:12px;white-space:nowrap">${fmtTime(t.started_at)}</td>
+        <td style="white-space:nowrap">
+          <button class="btn btn-ghost" style="padding:3px 10px;font-size:12px" onclick="showLogs('${t.task_id}','${esc(t.cluster_id)}')">日志</button>
+          ${t.status === 'running' ? `<button class="btn btn-warn" style="padding:3px 10px;font-size:12px;margin-left:4px" onclick="pauseTask('${t.task_id}')">暂停</button>` : ''}
+          ${t.status === 'paused' ? `<button class="btn btn-success" style="padding:3px 10px;font-size:12px;margin-left:4px" onclick="resumeTask('${t.task_id}')">继续</button>` : ''}
+          ${t.status === 'running' || t.status === 'paused' ? `<button class="btn btn-danger" style="padding:3px 10px;font-size:12px;margin-left:4px" onclick="cancelTask('${t.task_id}')">取消</button>` : ''}
+        </td>
+      </tr>
+    `).join('');
+
+    renderPagination(total);
+
+    if (hasRunning && !autoRefreshTimer) {
+      startAutoRefresh();
+    } else if (!hasRunning) {
+      stopAutoRefresh();
+    }
+  } catch (e) {
+    console.error('load tasks failed:', e);
+  }
+}
+
+function renderPagination(total) {
+  const bar = document.getElementById('paginationBar');
+  bar.style.display = 'flex';
+
+  const start = (currentPage - 1) * currentPageSize + 1;
+  const end = Math.min(currentPage * currentPageSize, total);
+  document.getElementById('paginationInfo').textContent = `共 ${total} 条，当前 ${start}-${end} 条`;
+
+  document.getElementById('btnFirst').disabled = currentPage <= 1;
+  document.getElementById('btnPrev').disabled = currentPage <= 1;
+  document.getElementById('btnNext').disabled = currentPage >= totalPages;
+  document.getElementById('btnLast').disabled = currentPage >= totalPages;
+
+  let nums = '';
+  const maxShow = 5;
+  let startPage = Math.max(1, currentPage - Math.floor(maxShow / 2));
+  let endPage = Math.min(totalPages, startPage + maxShow - 1);
+  if (endPage - startPage < maxShow - 1) {
+    startPage = Math.max(1, endPage - maxShow + 1);
+  }
+  for (let i = startPage; i <= endPage; i++) {
+    nums += `<button class="${i === currentPage ? 'active' : ''}" onclick="goToPage(${i})">${i}</button>`;
+  }
+  document.getElementById('pageNumbers').innerHTML = nums;
+  document.getElementById('pageSizeSelect').value = currentPageSize;
+}
+
+function goToPage(p) {
+  if (p < 1 || p > totalPages) return;
+  currentPage = p;
+  loadTasks();
+}
+
+function changePageSize() {
+  currentPageSize = parseInt(document.getElementById('pageSizeSelect').value);
+  currentPage = 1;
+  loadTasks();
+}
+
+async function cancelTask(id) {
+  if (!confirm('确定取消该任务？')) return;
+  try {
+    const data = await api('/tasks/' + id, { method: 'DELETE' });
+    alert(data.message);
+    loadTasks();
+  } catch (e) {
+    alert('取消失败: ' + e.message);
+  }
+}
+
+async function pauseTask(id) {
+  try {
+    const data = await api('/tasks/' + id + '/pause', { method: 'PUT' });
+    alert(data.message);
+    loadTasks();
+  } catch (e) {
+    alert('暂停失败: ' + e.message);
+  }
+}
+
+async function resumeTask(id) {
+  try {
+    const data = await api('/tasks/' + id + '/resume', { method: 'PUT' });
+    alert(data.message);
+    loadTasks();
+  } catch (e) {
+    alert('恢复失败: ' + e.message);
+  }
+}
+
+let currentLogTaskId = null;
+
+async function showLogs(taskId, clusterName) {
+  currentLogTaskId = taskId;
+  document.getElementById('logModal').style.display = 'flex';
+  document.getElementById('logModalTitle').textContent = `任务日志 - ${clusterName}`;
+  await refreshLogs(taskId);
+  startLogPoll(taskId);
+}
+
+async function refreshLogs(taskId) {
+  try {
+    const [taskData, logData] = await Promise.all([
+      api('/tasks/' + taskId),
+      api('/tasks/' + taskId + '/logs')
+    ]);
+
+    const task = taskData.data;
+    const logs = logData.data || [];
+
+    document.getElementById('logStats').innerHTML = `
+      <div class="stat-item"><div class="stat-value">${task.progress.scanned_keys.toLocaleString()}</div><div class="stat-label">已扫描</div></div>
+      <div class="stat-item"><div class="stat-value">${task.progress.deleted_keys.toLocaleString()}</div><div class="stat-label">已删除</div></div>
+      <div class="stat-item"><div class="stat-value"><span class="badge badge-${task.status}">${statusText(task.status)}</span></div><div class="stat-label">状态</div></div>
+      <div class="stat-item"><div class="stat-value" style="font-size:14px">${esc(task.progress.current_node || '-')}</div><div class="stat-label">当前节点</div></div>
+      ${task.error ? `<div class="stat-item"><div class="stat-value" style="font-size:13px;color:var(--error)">${esc(task.error)}</div><div class="stat-label">错误</div></div>` : ''}
+    `;
+
+    const panel = document.getElementById('logContent');
+    if (logs.length === 0) {
+      panel.innerHTML = '<div style="color:#999;text-align:center;padding:20px">暂无日志</div>';
+    } else {
+      panel.innerHTML = logs.map(l => `
+        <div class="log-line">
+          <span class="log-time">${fmtTimeFull(l.time)}</span>
+          <span class="log-level log-level-${l.level}">${l.level}</span>
+          <span class="log-msg">${esc(l.message)}</span>
+        </div>
+      `).join('');
+      panel.scrollTop = panel.scrollHeight;
+    }
+
+    if (task.status !== 'running' && task.status !== 'paused') {
+      stopLogPoll();
+    }
+  } catch (e) {
+    console.error('refresh logs failed:', e);
+  }
+}
+
+function startLogPoll(taskId) {
+  stopLogPoll();
+  logPollTimer = setInterval(() => refreshLogs(taskId), 2000);
+}
+
+function stopLogPoll() {
+  if (logPollTimer) { clearInterval(logPollTimer); logPollTimer = null; }
+}
+
+function closeLogModal() {
+  document.getElementById('logModal').style.display = 'none';
+  currentLogTaskId = null;
+  stopLogPoll();
+}
+
+function startAutoRefresh() {
+  stopAutoRefresh();
+  autoRefreshTimer = setInterval(loadTasks, 3000);
+}
+
+function stopAutoRefresh() {
+  if (autoRefreshTimer) { clearInterval(autoRefreshTimer); autoRefreshTimer = null; }
+}
+
+function statusText(s) {
+  return { running: '运行中', paused: '已暂停', completed: '已完成', failed: '已失败', cancelled: '已取消', pending: '等待中' }[s] || s;
+}
+
+function fmtTime(s) {
+  if (!s) return '-';
+  const d = new Date(s);
+  return `${d.getMonth()+1}/${d.getDate()} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
+function fmtTimeFull(s) {
+  if (!s) return '';
+  const d = new Date(s);
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}.${String(d.getMilliseconds()).padStart(3,'0')}`;
+}
+
+function pad(n) { return String(n).padStart(2, '0'); }
+
+function esc(s) {
+  if (!s) return '';
+  const d = document.createElement('div');
+  d.textContent = s;
+  return d.innerHTML;
+}
+
+document.addEventListener('DOMContentLoaded', loadTasks);
+</script>
+</body>
+</html>

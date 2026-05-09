@@ -1,0 +1,19 @@
+[server]
+# 服务监听端口
+port = 8080
+# 运行模式: debug / release
+mode = "release"
+
+[mongo]
+# MongoDB 主机地址
+host = "localhost"
+# MongoDB 端口
+port = 27017
+# 用户名（无认证留空）
+username = ""
+# 密码（无认证留空）
+password = ""
+# 数据库名
+database = "unlink_prekey"
+# 认证数据库（通常为 admin）
+auth_source = "admin"
