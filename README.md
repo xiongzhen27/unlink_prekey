@@ -23,14 +23,17 @@
 # 编译
 go build -o unlink_prekey .
 
-# 启动（默认 8080 端口）
+# 交叉编译 Linux amd64
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o unlink_prekey_linux_amd64 .
+
+# 启动（默认读取同目录 unlink_prekey.toml）
 ./unlink_prekey
 
-# 指定端口和 debug 模式
-./unlink_prekey -port 9090 -mode debug
+# 指定配置文件路径
+./unlink_prekey -config /path/to/unlink_prekey.toml
 ```
 
-启动后访问 `http://localhost:8080` 即可使用 Web 界面。
+启动后访问 `http://localhost:<port>` 即可使用 Web 界面，端口在配置文件 `[server]` 中设置。
 
 ## API 接口
 
